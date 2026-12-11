@@ -1,0 +1,12 @@
+from pathlib import Path
+
+DATA_DIR = Path(__file__).resolve().parent / "public_dataset"
+
+US_PER_SECOND = 1_000_000
+US_PER_MINUTE = 60 * US_PER_SECOND
+US_PER_HOUR = 60 * US_PER_MINUTE
+US_PER_DAY = 24 * US_PER_HOUR
+
+VAL_CUTOFF = -US_PER_DAY
+REQUEST_WINDOW = 6 * US_PER_HOUR
+TARGET_WINDOW = US_PER_DAY
