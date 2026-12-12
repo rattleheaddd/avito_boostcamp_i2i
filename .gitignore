@@ -1,1 +1,4 @@
-public_dataset
+public_dataset/
+__pycache__/
+.venv/
+*.pyc
