@@ -1,5 +1,5 @@
 public_dataset/
-answer.csv
+answers/
 __pycache__/
 .venv/
 *.pyc

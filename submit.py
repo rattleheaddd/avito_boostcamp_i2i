@@ -1,60 +1,39 @@
 from pathlib import Path
+from time import perf_counter
 
 import polars as pl
 
-from candidates import build_popularity, generate_popular_candidates
-from data import catalog, history, requests
+from data import catalog, history, requests, requests_extra
+from personalized import recommend
 
 
 def main():
-    # для тестовых запросов используем всю доступную историю
-    popularity = build_popularity(history, catalog)
-    candidates = generate_popular_candidates(
-        requests, popularity, history, catalog, k=10
-    )
-    predictions = candidates.group_by("request_id").agg(
-        pl.col("item_id").cast(pl.String).str.join(" ").alias("item_ids")
-    )
-    answer = (
-        requests.select("request_id")
-        .join(predictions, on="request_id", how="left", maintain_order="left")
-        .with_columns(pl.col("item_ids").fill_null(""))
-        .collect(engine="streaming")
-    )
-    # дополняем короткие списки доступными объявлениями без просмотров
-    short = answer.filter(pl.col("item_ids").str.count_matches(r"-?\d+") < 10)
-    if short.height:
-        keys = ["user_id", "item_id"]
-        groups = ["microcat_id", "region_id"]
-        items = catalog.select("item_id", *groups)
-        messages = history.filter(pl.col("event_type") == "first_text_message").select(keys)
-        existing = short.select(
-            "request_id", pl.col("item_ids").str.split(" ").alias("item_id")
-        ).explode("item_id").with_columns(pl.col("item_id").cast(pl.Int32, strict=False))
-        extra = (
-            requests.join(short.lazy(), on="request_id", how="semi")
-            .join(items, left_on="anchor_item_id", right_on="item_id")
-            .join(items, on=groups)
-            .filter(pl.col("item_id") != pl.col("anchor_item_id"))
-            .join(messages, on=keys, how="anti")
-            .join(existing.lazy(), on=["request_id", "item_id"], how="anti")
-            .group_by("request_id")
-            .agg(pl.col("item_id").sort().head(10).cast(pl.String).alias("extra"))
-            .collect(engine="streaming")
+    start = perf_counter()
+    predictions = recommend(requests_extra, history, catalog, cutoff=0, k=10)
+    answers = {}
+    for name, source in [("answer.csv", requests), ("answer_extra.csv", requests_extra)]:
+        table = source.select("request_id").collect().join(
+            predictions, on="request_id", how="left", validate="1:1", maintain_order="left"
         )
-        answer = (
-            answer.join(extra, on="request_id", how="left", maintain_order="left")
-            .select("request_id", pl.concat_str(
-                "item_ids", pl.col("extra").list.join(" "), separator=" ", ignore_nulls=True
-            ).str.strip_chars().str.split(" ").list.head(10).list.join(" ").alias("item_ids"))
-        )
-
-    content = answer.write_csv(quote_style="necessary", line_terminator=chr(10)).encode("utf-8")
-    if len(content) > 5_000_000:
-        raise ValueError("Размер файла превышает 5 МБ")
-    output = Path(__file__).with_name("answer.csv")
-    output.write_bytes(content)
-    print(answer.shape, len(content), answer["item_ids"].str.count_matches(r"-?\d+").value_counts().rows())
+        if table["predictions"].null_count():
+            raise ValueError(f"Пропущены запросы в {name}")
+        lengths = table["predictions"].list.len()
+        if lengths.max() > 10 or (lengths != table["predictions"].list.n_unique()).any():
+            raise ValueError(f"Ошибка в списках рекомендаций в {name}")
+        csv = table.select(
+            "request_id",
+            pl.col("predictions").list.eval(pl.element().cast(pl.String)).list.join(" ").alias("item_ids"),
+        ).write_csv(quote_style="never").encode("utf-8")
+        if name == "answer.csv" and len(csv) > 5_000_000:
+            raise ValueError("Размер файла превышает 5 МБ")
+        answers[name] = csv
+        print(name, len(csv), lengths.value_counts().rows())
+    for name, content in answers.items():
+        output = Path(__file__).with_name(name)
+        temp = output.with_suffix(".csv.tmp")
+        temp.write_bytes(content)
+        temp.replace(output)
+    print(f"Время: {perf_counter() - start:.2f} с")
 
 
 if __name__ == "__main__":

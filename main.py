@@ -2,66 +2,39 @@ from time import perf_counter
 
 import polars as pl
 
-from candidates import build_popularity, generate_popular_candidates
 from config import VAL_CUTOFF
 from data import catalog, history
 from metrics import evaluate
+from personalized import recommend
 from validation import build_val_requests, build_val_target, split_history
 
 
 def main():
     start = perf_counter()
-    train_history, val_views, val_messages = split_history(history, VAL_CUTOFF)
-
-    # Reuse the same requests and targets across both branches of the query.
-    val_requests = build_val_requests(val_views, catalog).collect(engine="streaming").lazy()
-    val_target = build_val_target(
-        val_requests, val_messages, train_history, catalog
-    ).collect(engine="streaming").lazy()
-
-    eval_requests = val_requests.join(val_target, on="request_id", how="semi")
-    popularity = build_popularity(train_history, catalog)
-    candidates = generate_popular_candidates(
-        eval_requests, popularity, train_history, catalog, k=100
+    train, views, messages = split_history(history, VAL_CUTOFF)
+    requests = build_val_requests(views, catalog).collect(engine="streaming")
+    targets = (
+        build_val_target(requests.lazy(), messages, train, catalog)
+        .group_by("request_id").agg(pl.col("item_id").alias("relevant"))
+        .collect(engine="streaming")
     )
-
-    # The candidate generator already orders each request by popularity.
-    predictions = candidates.group_by("request_id").agg(
-        pl.col("item_id").alias("predictions")
-    )
-    targets = val_target.group_by("request_id").agg(
-        pl.col("item_id").alias("relevant")
-    )
-    evaluation = targets.join(
-        predictions, on="request_id", how="left"
-    ).collect(engine="streaming")
-
-    scores = evaluate(evaluation)
-    print("Model: Popularity Baseline")
-    print(f"Evaluation requests: {evaluation.height}")
-    print(f"Empty predictions: {evaluation['predictions'].null_count()}")
-    for name, score in scores.items():
+    # целевые объявления используются только для оценки
+    sample = requests.join(targets, on="request_id", how="semi")
+    predictions = recommend(sample.lazy(), train, catalog, VAL_CUTOFF, k=100)
+    evaluation = targets.join(predictions, on="request_id", how="left", validate="1:1")
+    print("User History + Popularity")
+    print("Запросов:", evaluation.height)
+    print("Пустых выдач:", (evaluation["predictions"].list.len().fill_null(0) == 0).sum())
+    for name, score in evaluate(evaluation).items():
         print(f"{name}: {score:.8f}")
-    print(f"Execution time: {perf_counter() - start:.2f} sec")
+    print(f"Время: {perf_counter() - start:.2f} с")
 
 
 if __name__ == "__main__":
     main()
 
 
-# def stats(df: pl.LazyFrame) -> pl.LazyFrame:
-#     df_stats = df.select(
-#         pl.len().alias("n_rows"),
-#         pl.col("user_id").n_unique().alias("n_unique_user_id"),
-#         pl.col("item_id").n_unique().alias("n_unique_item_id"),
-#         (time.min() / US_PER_HOUR).alias("min_event_time_offset_h"),
-#         (time.max() / US_PER_HOUR).alias("max_event_time_offset_h")
-#     )
-
-#     return df_stats
-
-
-# Previous validation experiments
+# предыдущие эксперименты с валидацией
     # train_history, val_views, val_messages = split_history(
     #     history,
     #     VAL_CUTOFF
@@ -165,3 +138,4 @@ if __name__ == "__main__":
     #     pl.len().alias("count")
     #     ).collect()
     # )
+
