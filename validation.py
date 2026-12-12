@@ -1,5 +1,4 @@
 import polars as pl
-
 from config import REQUEST_WINDOW, TARGET_WINDOW
 
 
@@ -64,12 +63,7 @@ def build_val_requests(val_views: pl.LazyFrame, catalog: pl.LazyFrame) -> pl.Laz
     return val_requests
 
 
-def build_val_target(
-        val_requests: pl.LazyFrame, 
-        val_messages: pl.LazyFrame, 
-        train_history: pl.LazyFrame, 
-        catalog: pl.LazyFrame) -> pl.LazyFrame:
-    
+def build_val_target(val_requests: pl.LazyFrame, val_messages: pl.LazyFrame, train_history: pl.LazyFrame, catalog: pl.LazyFrame) -> pl.LazyFrame:
     catalog_columns = (
         catalog.select(
             pl.col("item_id"),

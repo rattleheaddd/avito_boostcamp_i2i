@@ -2,6 +2,7 @@ import polars as pl
 from config import US_PER_DAY, US_PER_HOUR, US_PER_MINUTE
 from data import catalog, history, requests, requests_extra
 
+
 def main():
     pl.Config.set_tbl_cols(-1)
     pl.Config.set_tbl_rows(-1)
