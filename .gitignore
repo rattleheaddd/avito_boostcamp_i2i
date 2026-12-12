@@ -3,3 +3,4 @@ answers/
 __pycache__/
 .venv/
 *.pyc
+answer.csv

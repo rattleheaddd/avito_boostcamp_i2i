@@ -22,7 +22,7 @@ def main():
     sample = requests.join(targets, on="request_id", how="semi")
     predictions = recommend(sample.lazy(), train, catalog, VAL_CUTOFF, k=100)
     evaluation = targets.join(predictions, on="request_id", how="left", validate="1:1")
-    print("User History + Popularity")
+    print("User History + Co-visitation + Popularity")
     print("Запросов:", evaluation.height)
     print("Пустых выдач:", (evaluation["predictions"].list.len().fill_null(0) == 0).sum())
     for name, score in evaluate(evaluation).items():

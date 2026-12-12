@@ -1,6 +1,7 @@
 import polars as pl
 
 from candidates import build_popularity
+from covisitation import build_neighbors
 from config import US_PER_HOUR
 
 GROUP = ["microcat_id", "region_id"]
@@ -24,14 +25,14 @@ def build_user_history(train_history, catalog, requests, cutoff):
         .with_columns(age.alias("hours_ago"))
         .with_columns(
             (
-                ((pl.col("views") + 1).log() + 1.5 * pl.col("favorite").cast(pl.Float64))
-                / (1 + pl.col("hours_ago")).sqrt()
+                ((pl.col("views") + 1).log() + 4.0 * pl.col("favorite").cast(pl.Float64))
+                / (0.25 + pl.col("hours_ago")).pow(0.35)
             ).alias("history_score")
         )
     )
 
 
-def recommend(requests, train_history, catalog, cutoff, k):
+def recommend(requests, train_history, catalog, cutoff, k, use_neighbors=True):
     if k < 1:
         raise ValueError("k должен быть положительным")
     # группируем запросы до соединения, чтобы не размножать историю покупателя
@@ -77,19 +78,31 @@ def recommend(requests, train_history, catalog, cutoff, k):
         .collect(engine="streaming")
     )
     popular = {(cat, region): items for cat, region, items in pools.iter_rows()}
+    neighbors = {}
+    if use_neighbors:
+        neighbors = dict(build_neighbors(train_history, catalog, requests, cutoff).iter_rows())
+
     ids, lists = [], []
     for row in queries.iter_rows(named=True):
-        ranked = row["personal"] or []
-        if len(ranked) < k + 1:
-            excluded = set(row["blocked"] or []).union(ranked)
-            for item in popular.get((row["microcat_id"], row["region_id"]), []):
-                if item not in excluded:
-                    ranked.append(item)
-                    if len(ranked) == k + 1:
-                        break
+        personal_items = row["personal"] or []
+        blocked_items = set(row["blocked"] or [])
+        pool = popular.get((row["microcat_id"], row["region_id"]), [])
         for request_id, anchor in zip(row["request_id"], row["anchor_item_id"]):
+            ranked = [item for item in personal_items if item != anchor][:k]
+            if len(ranked) < k:
+                # сначала добавляем соседей, затем заполняем остаток популярными объявлениями
+                excluded = blocked_items.union(ranked, [anchor])
+                for source in (neighbors.get(anchor, []), pool):
+                    for item in source:
+                        if item not in excluded:
+                            ranked.append(item)
+                            excluded.add(item)
+                            if len(ranked) == k:
+                                break
+                    if len(ranked) == k:
+                        break
             ids.append(request_id)
-            lists.append([item for item in ranked if item != anchor][:k])
+            lists.append(ranked)
     return pl.DataFrame(
         {"request_id": ids, "predictions": lists},
         schema={"request_id": pl.String, "predictions": pl.List(pl.Int32)},
