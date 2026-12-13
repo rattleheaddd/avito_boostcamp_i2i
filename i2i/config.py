@@ -1,6 +1,6 @@
 from pathlib import Path
 
-DATA_DIR = Path(__file__).resolve().parent / "public_dataset"
+DATA_DIR = Path(__file__).resolve().parents[1] / "public_dataset"
 
 US_PER_SECOND = 1_000_000
 US_PER_MINUTE = 60 * US_PER_SECOND

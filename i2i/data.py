@@ -1,5 +1,5 @@
 import polars as pl
-from config import DATA_DIR
+from i2i.config import DATA_DIR
 
 catalog = pl.scan_parquet(DATA_DIR / "catalog.parquet")
 history = pl.scan_parquet(DATA_DIR / "history.parquet")

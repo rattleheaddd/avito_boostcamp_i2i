@@ -1,6 +1,11 @@
-public_dataset/
-answers/
-__pycache__/
+# локальные данные и результаты
+/public_dataset/
+/answers/
+/answer.csv
+
+# окружение и кэш
 .venv/
-*.pyc
-answer.csv
+.venv-cat/
+__pycache__/
+*.py[cod]
+.pytest_cache/
